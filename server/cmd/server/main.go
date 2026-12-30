@@ -31,7 +31,7 @@ func main() {
 		log.Fatalf("读取前端资源失败: %v", err)
 	}
 
-	db, err := database.Open(cfg.DatabaseURL)
+	db, err := database.Open(cfg.SQLitePath)
 	if err != nil {
 		log.Fatalf("连接数据库失败: %v", err)
 	}
@@ -45,9 +45,13 @@ func main() {
 	}
 	log.Printf("数据库已连接")
 
+	engine, err := httpapi.New(cfg, db, webFS)
+	if err != nil {
+		log.Fatalf("初始化服务失败: %v", err)
+	}
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           httpapi.New(cfg, db, webFS),
+		Handler:           engine,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func New(cfg config.Config, db *gorm.DB, webFS fs.FS) *gin.Engine {
+func New(cfg config.Config, db *gorm.DB, webFS fs.FS) (*gin.Engine, error) {
 	engine := gin.New()
 	engine.Use(
 		gin.CustomRecovery(func(c *gin.Context, _ any) {
@@ -29,6 +29,9 @@ func New(cfg config.Config, db *gorm.DB, webFS fs.FS) *gin.Engine {
 		response.OK(c, gin.H{"status": "ok"})
 	})
 	registerWoodfishRoutes(engine, db)
+	if err := registerGeoRoutes(engine, db, cfg); err != nil {
+		return nil, err
+	}
 	registerAdminRoutes(engine, cfg.EncryptionKey)
 	engine.NoMethod(func(c *gin.Context) {
 		response.Error(c, http.StatusMethodNotAllowed, "请求方法不支持")
@@ -41,7 +44,7 @@ func New(cfg config.Config, db *gorm.DB, webFS fs.FS) *gin.Engine {
 		serveFrontend(c, webFS)
 	})
 
-	return engine
+	return engine, nil
 }
 
 func serveFrontend(c *gin.Context, webFS fs.FS) {

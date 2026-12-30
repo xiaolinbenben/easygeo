@@ -29,11 +29,14 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.listenAd
 FROM alpine:3.22
 
 RUN apk add --no-cache tzdata wget \
+    && mkdir -p /data \
     && addgroup -S -g 10001 app \
-    && adduser -S -D -H -u 10001 -G app app
+    && adduser -S -D -H -u 10001 -G app app \
+    && chown app:app /data
 
 COPY --from=server-builder /out/server /usr/local/bin/server
 
+VOLUME /data
 USER app
 EXPOSE 3000
 ENTRYPOINT ["/usr/local/bin/server"]

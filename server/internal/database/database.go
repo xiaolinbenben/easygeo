@@ -1,39 +1,46 @@
 // Package database 打开 GORM 连接，并在启动时集中迁移。
-// 数据库固定为 PostgreSQL，驱动是 gorm.io/driver/postgres。
+// 数据库固定为 SQLite，驱动是纯 Go 的 github.com/glebarez/sqlite。
 package database
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"fullstack-app-template/server/internal/model"
-	"gorm.io/driver/postgres"
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-func Open(databaseURL string) (*gorm.DB, error) {
-	databaseURL = strings.TrimSpace(databaseURL)
-	if databaseURL == "" {
-		return nil, errors.New("未设置数据库连接串")
+func Open(path string) (*gorm.DB, error) {
+	path = strings.TrimSpace(path)
+	if path == "" || !filepath.IsAbs(path) {
+		return nil, errors.New("SQLite 路径必须是绝对路径")
 	}
-	lower := strings.ToLower(databaseURL)
-	if !strings.HasPrefix(lower, "postgres://") && !strings.HasPrefix(lower, "postgresql://") {
-		return nil, errors.New("数据库连接串必须是 PostgreSQL")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
 	}
 
-	db, err := gorm.Open(postgres.New(postgres.Config{
-		DSN:                  databaseURL,
-		PreferSimpleProtocol: true,
-	}), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Warn),
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := db.Exec("PRAGMA journal_mode=WAL").Error; err != nil {
+		_ = Close(db)
+		return nil, err
+	}
+	if err := db.Exec("PRAGMA busy_timeout=5000").Error; err != nil {
+		_ = Close(db)
+		return nil, err
+	}
+	if err := db.Exec("PRAGMA foreign_keys=ON").Error; err != nil {
+		_ = Close(db)
 		return nil, err
 	}
 
@@ -41,9 +48,9 @@ func Open(databaseURL string) (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	sqlDB.SetMaxOpenConns(10)
-	sqlDB.SetMaxIdleConns(5)
-	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+	sqlDB.SetConnMaxLifetime(time.Hour)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -61,6 +68,9 @@ func Migrate(db *gorm.DB) error {
 	if err := db.AutoMigrate(&model.Counter{}); err != nil {
 		return err
 	}
+	if err := db.AutoMigrate(&model.Campaign{}); err != nil {
+		return err
+	}
 	var row model.Counter
 	return db.Where(model.Counter{Name: model.WoodfishName}).Attrs(model.Counter{Count: 0}).FirstOrCreate(&row).Error
 }
@@ -74,69 +84,4 @@ func Close(db *gorm.DB) error {
 		return err
 	}
 	return sqlDB.Close()
-}
-
-// OpenIsolated 从已有的 PostgreSQL 创建一个独立数据库，并完成迁移。
-// cleanup 关闭连接并删除该数据库。
-func OpenIsolated(adminURL string) (*gorm.DB, func() error, error) {
-	adminURL = strings.TrimSpace(adminURL)
-	if adminURL == "" {
-		return nil, nil, errors.New("未设置数据库连接串")
-	}
-	admin, err := Open(adminURL)
-	if err != nil {
-		return nil, nil, err
-	}
-	name, err := isolatedDatabaseName()
-	if err != nil {
-		_ = Close(admin)
-		return nil, nil, err
-	}
-	if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
-		_ = Close(admin)
-		return nil, nil, err
-	}
-	testURL, err := withDatabaseName(adminURL, name)
-	if err != nil {
-		_ = admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
-		_ = Close(admin)
-		return nil, nil, err
-	}
-	db, err := Open(testURL)
-	if err != nil {
-		_ = admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
-		_ = Close(admin)
-		return nil, nil, err
-	}
-	if err := Migrate(db); err != nil {
-		_ = Close(db)
-		_ = admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
-		_ = Close(admin)
-		return nil, nil, err
-	}
-	cleanup := func() error {
-		return errors.Join(
-			Close(db),
-			admin.Exec("DROP DATABASE IF EXISTS "+name+" WITH (FORCE)").Error,
-			Close(admin),
-		)
-	}
-	return db, cleanup, nil
-}
-
-func isolatedDatabaseName() (string, error) {
-	var buf [8]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "", err
-	}
-	return "t" + hex.EncodeToString(buf[:]), nil
-}
-
-func withDatabaseName(raw, name string) (string, error) {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "", err
-	}
-	parsed.Path = "/" + name
-	return parsed.String(), nil
 }

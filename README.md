@@ -1,6 +1,6 @@
 # Fullstack App Template
 
-个人使用的全栈开发模板。
+个人使用的全栈开发模板。当前业务是 EasyGEO：首页提交要推广的产品链接，选择国内或全球市场和套餐，跳转支付宝付款。付款后管理端能看到订单，人工录入 AI 查看次数和引用次数。用户通过 `/effect/<编码>` 查看效果。
 
 在线演示：<https://fullstack-app-template.linzhiqing.dev/>
 
@@ -8,13 +8,12 @@
 
 ## 技术栈
 
-- 公共前端：React + Vite + TypeScript + shadcn/ui
+- 公共前端：React + Vite + TypeScript + [BoldKit](https://boldkit.dev)
 - 管理端：React + Vite + Ant Design + `@ant-design/pro-components`
 - 后端：Go + Gin + GORM
-- 部署：单个 Go 应用镜像，由 1Panel 负责域名、HTTPS 证书和反向代理
-- CI/CD：GitHub Actions 构建并推送 GHCR 镜像，再以默认用户 root 登录服务器，更新 `/opt/<仓库名>/deploy`
+- 部署：本机执行 `deploy.sh` 构建镜像并上传到服务器。1Panel 负责域名、HTTPS 证书和反向代理
 
-开发时前后端分开运行，部署时用 `go:embed` 合成一个二进制和一个应用镜像。数据库使用 PostgreSQL，和 Go 应用写在同一个 `deploy/docker-compose.yml` 里。缓存和对象存储不预设。
+开发时前后端分开运行，部署时用 `go:embed` 合成一个二进制和一个应用镜像。数据库使用 SQLite 文件。缓存和对象存储不预设。
 
 ## 项目结构
 
@@ -42,15 +41,14 @@ corepack enable
 make install
 ```
 
-先启动 PostgreSQL，再启动 Go 服务：
+启动 Go 服务：
 
 ```bash
 cp deploy/.env.example deploy/.env
-docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d postgres
 make server-dev
 ```
 
-`make server-dev` 把 `POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB` 和 `ENCRYPTION_KEY` 传给 Go 进程。连接主机名在本机改成 `127.0.0.1`。
+`make server-dev` 使用仓库里的 `data/app.db`，并把 `ENCRYPTION_KEY` 传给 Go 进程。
 
 在另外两个终端启动前端：
 
@@ -76,12 +74,23 @@ make admin-dev
 GET  /healthz
 GET  /api/woodfish
 POST /api/woodfish
+GET  /api/geo/plans
+POST /api/geo/campaigns
+GET  /api/geo/campaigns/:code
+GET  /api/geo/pay/return
+POST /api/alipay/notify
+GET  /api/admin/geo/campaigns
+POST /api/admin/geo/campaigns/effect
 POST /api/admin/login
 GET  /api/admin/session
 POST /api/admin/logout
 ```
 
-`GET /api/woodfish` 返回木鱼被敲过的总次数，`POST /api/woodfish` 把次数加一。次数存在 PostgreSQL 里。参观管理端的账号和密码写死为 `admin` / `admin123`，首页上能看到，不能在页面里修改。
+`POST /api/geo/campaigns` 创建待付款订单并返回支付宝收银台地址。只有产品链接和套餐必填。`GET /api/geo/campaigns/:code` 是公开的效果页数据。支付宝异步通知 `POST /api/alipay/notify` 按支付宝协议返回纯文本 `success` 或 `fail`，这是统一 JSON 响应之外的唯一例外。同步回跳先验签，再跳到 `/effect/<编码>`。
+
+套餐是一次性的月费：59.9、399、999，不会自动续费。支付宝要配置 `ALIPAY_APP_ID`、`ALIPAY_PRIVATE_KEY`、`ALIPAY_PUBLIC_KEY` 和 `APP_PUBLIC_URL`，四个都空着时可以打开页面，但付款会返回未配置。
+
+`GET /api/woodfish` 仍是模板示例。管理端账号和密码写死为 `admin` / `admin123`，不能在页面里修改。
 
 响应统一为：
 
@@ -111,22 +120,24 @@ deploy/.env.example
 cp deploy/.env.example deploy/.env
 ```
 
-`deploy/.env` 被 Git 忽略。PostgreSQL 容器和应用容器都读取这个文件：
+`deploy/.env` 被 Git 忽略。应用容器读取这个文件：
 
 ```dotenv
-POSTGRES_USER=app
-POSTGRES_PASSWORD=replace-with-a-long-random-password
-POSTGRES_DB=app
+SQLITE_PATH=/data/app.db
 ENCRYPTION_KEY=replace-with-a-long-random-key
 # APP_HOST_PORT=3000
-# POSTGRES_HOST_PORT=5432
+# ALIPAY_APP_ID=
+# ALIPAY_PRIVATE_KEY=
+# ALIPAY_PUBLIC_KEY=
+# APP_PUBLIC_URL=https://geo.beisi.tech
+# ALIPAY_GATEWAY=https://openapi.alipay.com/gateway.do
 ```
 
-用户名和数据库名固定为 `app`。这三个值只使用字母、数字和连字符。服务启动时用它们拼出 PostgreSQL 连接串，主机名是 `postgres`，容器端口是 `5432`，`sslmode=disable`，再用 GORM 连接并执行 `AutoMigrate`。数据库时区由 Compose 固定为 `Asia/Shanghai`。本地 Go 监听 `8000`，镜像监听容器端口 `3000`，这两个监听端口不通过环境变量改变。`APP_HOST_PORT` 和 `POSTGRES_HOST_PORT` 只决定映射到宿主机哪个回环端口。`ENCRYPTION_KEY` 仍只读入配置，加密逻辑由具体业务实现。
+`SQLITE_PATH` 在容器里固定为 `/data/app.db`。服务启动时用 GORM 打开这个文件并执行 `AutoMigrate`。本地 Go 监听 `8000`，镜像监听容器端口 `3000`，这两个监听端口不通过环境变量改变。`APP_HOST_PORT` 只决定映射到宿主机哪个回环端口。支付宝私钥填应用私钥，公钥填支付宝公钥，密钥使用一行 base64 或把 PEM 换行写成 `\n`。
 
 ## Docker Compose
 
-`deploy/docker-compose.yml` 同时启动 PostgreSQL 和应用。两个服务都用 `env_file` 读取 `deploy/.env`。端口只绑定宿主机回环地址：应用默认 `127.0.0.1:3000`，PostgreSQL 默认 `127.0.0.1:5432`。应用容器用 `POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB` 连接主机名 `postgres` 的容器端口 `5432`，不走宿主机映射。
+`deploy/docker-compose.yml` 只启动应用。SQLite 文件放在命名卷 `/data`。端口只绑定宿主机回环地址，默认 `127.0.0.1:3000`。
 
 ```bash
 cp deploy/.env.example deploy/.env
@@ -139,52 +150,43 @@ docker compose \
 本地构建镜像：
 
 ```bash
-docker build -t ghcr.io/xiaolinbenben/fullstack-app-template:latest .
+docker build --platform linux/amd64 -t easygeo:latest .
 docker compose \
   --env-file deploy/.env \
   -f deploy/docker-compose.yml \
   up -d
 ```
 
-打包镜像固定监听容器端口 `3000`。Compose 默认把这个端口映射到宿主机 `127.0.0.1:3000`，适合由 1Panel 反向代理。服务器上 `3000` 或 `5432` 已被占用时，在 `.env` 里去掉对应行的注释并改成空闲端口。应用容器仍然连接 `postgres:5432`。
+打包镜像固定监听容器端口 `3000`。Compose 默认把这个端口映射到宿主机 `127.0.0.1:3000`，适合由 1Panel 反向代理。服务器上 `3000` 已被占用时，在 `.env` 里去掉 `APP_HOST_PORT` 的注释并改成空闲端口。
 
 ## 1Panel 部署
 
-服务器目录为 `/opt/<仓库名>/deploy/`。本仓库对应：
+生产域名是 `geo.beisi.tech`。服务器目录：
 
 ```text
-/opt/fullstack-app-template/deploy/
+/opt/easygeo/deploy/
 ```
 
-运维在这个目录里工作，并且只提前放置 `.env`。内容按仓库里的 `deploy/.env.example` 填写数据库账号和 `ENCRYPTION_KEY`。`docker-compose.yml` 由 CI 在每次部署时写入该目录并覆盖同名文件。`.env` 保持运维填写的内容。
+在本机执行：
 
-1. 在服务器安装 Docker 和 1Panel。现在安装 Docker 会自带 Compose。
-2. 创建 `/opt/fullstack-app-template/deploy/`，把填好的 `.env` 放进去。
-3. 在 GitHub Environment `production` 配好下方三个 Secret 后，推送 `main`。工作流会写入 Compose、拉取镜像并在该目录执行 `docker compose up -d`。
-4. 在 1Panel 创建网站、配置 HTTPS 证书，并将反向代理目标设置为 `127.0.0.1:3000`。`.env` 里改过 `APP_HOST_PORT` 时，用改后的端口。
+```bash
+./deploy.sh
+```
 
-HTTPS 证书只由 1Panel 管理，应用镜像不包含站点证书，也不负责 TLS 终止。PostgreSQL 由同一个 Compose 文件启动。缓存和对象存储不预设。之后查看容器或修改 `.env`，都在 `/opt/fullstack-app-template/deploy/` 里进行。
+脚本用 `~/.ssh/id_ed25519_beisi_cicd` 连接 `root@121.41.119.56`，在本机构建 `linux/amd64` 镜像，传到服务器后执行 `docker compose up -d`。服务器上还没有 `.env` 时会生成一份，其中支付宝密钥是占位值。之后再次部署不会覆盖 `.env`。
+
+应用只监听 `127.0.0.1:3000`。在 1Panel 把 `geo.beisi.tech` 反代到这个地址，并配置 HTTPS。证书不放进镜像。
+
+支付宝配置在服务器的 `/opt/easygeo/deploy/.env`。四个值和 `APP_PUBLIC_URL=https://geo.beisi.tech` 已经占位，换成真实的应用私钥和支付宝公钥后才会完成付款。
 
 ## 构建检查
 
 ```bash
 make test
 make build
-docker build -t ghcr.io/xiaolinbenben/fullstack-app-template:latest .
+docker build --platform linux/amd64 -t easygeo:latest .
 ```
 
-## CI/CD
+## 部署
 
-GitHub Actions 会在 Pull Request 和推送时构建两套前端、Go 服务和 Docker 镜像，不运行测试。前端依赖统一使用 pnpm 11.9.0 和 `pnpm-lock.yaml`。推送 `main` 时，工作流把镜像推送到 GHCR，再以默认用户 `root` 登录服务器，把仓库里的 `deploy/docker-compose.yml` 写到 `/opt/<仓库名>/deploy/docker-compose.yml`，用下面的 PAT 登录 `ghcr.io` 后执行 `docker compose pull` 和 `docker compose up -d`。
-
-登录用户默认为 `root`，不放入部署 Secret。要换成其他用户时，在 GitHub Environment `production` 设置 Variable `SERVER_USER`。
-
-生产部署使用 GitHub Environment `production`。部署 Secret 固定为这三个：
-
-| Secret | 内容 |
-| --- | --- |
-| `SERVER_HOST` | 服务器 IP |
-| `SERVER_PASSWORD` | root 密码 |
-| `GHCR_PAT` | 可拉取 GHCR 镜像的 GitHub Personal Access Token |
-
-`GHCR_PAT` 需要 `read:packages`。镜像为私有时，经典 PAT 还需要 `repo`。工作流用仓库所有者的用户名登录 `ghcr.io`，这个 PAT 属于仓库所有者。服务器上的 `.env` 由运维在 `/opt/<仓库名>/deploy/` 维护，CI 只写入 `docker-compose.yml`。
+不再使用 GitHub Actions。构建在本机完成，由 `deploy.sh` 上传到 `121.41.119.56` 的 `/opt/easygeo/deploy/`。

@@ -1,48 +1,36 @@
 package database
 
 import (
+	"path/filepath"
 	"testing"
 
-	"fullstack-app-template/server/internal/config"
 	"fullstack-app-template/server/internal/model"
 	"gorm.io/gorm"
 )
 
 func openTest(t *testing.T) *gorm.DB {
 	t.Helper()
-	adminURL, err := config.DatabaseURL()
-	if err != nil {
-		t.Fatalf("读取数据库配置失败: %v", err)
-	}
-	db, cleanup, err := OpenIsolated(adminURL)
+	db, err := Open(filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {
 		t.Fatalf("打开测试库失败: %v", err)
 	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		if err := cleanup(); err != nil {
+		if err := Close(db); err != nil {
 			t.Errorf("清理测试库失败: %v", err)
 		}
 	})
 	return db
 }
 
-func TestOpenRejectsInvalidURL(t *testing.T) {
+func TestOpenRejectsInvalidPath(t *testing.T) {
 	if _, err := Open(""); err == nil {
-		t.Fatal("empty URL returned a database")
+		t.Fatal("empty path returned a database")
 	}
 	if _, err := Open("data/app.db"); err == nil {
-		t.Fatal("non-postgres URL returned a database")
-	}
-}
-
-func TestSessionTimezoneIsShanghai(t *testing.T) {
-	db := openTest(t)
-	var timezone string
-	if err := db.Raw("SHOW timezone").Scan(&timezone).Error; err != nil {
-		t.Fatal(err)
-	}
-	if timezone != "Asia/Shanghai" {
-		t.Fatalf("timezone = %q, want Asia/Shanghai", timezone)
+		t.Fatal("relative path returned a database")
 	}
 }
 
@@ -55,8 +43,8 @@ func TestMigrateAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sqlDB.Stats().MaxOpenConnections != 10 {
-		t.Fatalf("max open connections = %d, want 10", sqlDB.Stats().MaxOpenConnections)
+	if sqlDB.Stats().MaxOpenConnections != 1 {
+		t.Fatalf("max open connections = %d, want 1", sqlDB.Stats().MaxOpenConnections)
 	}
 
 	var row model.Counter

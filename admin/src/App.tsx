@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { App as AntApp, Button, Card, ConfigProvider, Form, Input, Layout, Typography, theme } from "antd";
-import { AppstoreOutlined } from "@ant-design/icons";
+import zhCN from "antd/locale/zh_CN";
+import { UnorderedListOutlined } from "@ant-design/icons";
 import { ProLayout } from "@ant-design/pro-components";
 import { fetchSession, login, logout } from "./lib/api";
-import OverviewPage from "./pages/OverviewPage";
+import CampaignsPage from "./pages/CampaignsPage";
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -12,7 +13,7 @@ export default function App() {
   const [error, setError] = useState("");
   const routes = useMemo(() => ({
     path: "/admin",
-    routes: [{ path: "/admin/", name: "项目概览", icon: <AppstoreOutlined /> }],
+    routes: [{ path: "/admin/", name: "GEO 订单", icon: <UnorderedListOutlined /> }],
   }), []);
 
   useEffect(() => {
@@ -41,11 +42,11 @@ export default function App() {
   };
 
   return (
-    <ConfigProvider button={{ autoInsertSpace: false }} theme={{ algorithm: theme.defaultAlgorithm, token: { colorPrimary: "#1677ff", borderRadius: 6 } }}>
+    <ConfigProvider locale={zhCN} button={{ autoInsertSpace: false }} theme={{ algorithm: theme.defaultAlgorithm, token: { colorPrimary: "#1677ff", borderRadius: 6 } }}>
       <AntApp>
         {!ready ? null : username ? (
           <ProLayout
-            title="Admin Console"
+            title="EasyGEO 运营"
             logo={false}
             route={routes}
             location={{ pathname: window.location.pathname }}
@@ -57,13 +58,13 @@ export default function App() {
             ]}
           >
             <Layout.Content className="admin-content">
-              <OverviewPage username={username} />
+              <CampaignsPage />
             </Layout.Content>
           </ProLayout>
         ) : (
           <main className="login-page">
-            <Card className="login-card" title="参观管理端">
-              <Typography.Paragraph type="secondary">账号和密码写在首页上，这里不能修改。</Typography.Paragraph>
+            <Card className="login-card" title="EasyGEO 运营后台">
+              <Typography.Paragraph type="secondary">付款后的 GEO 订单在这里手工录入效果。账号密码不能在页面修改。</Typography.Paragraph>
               <Form layout="vertical" onFinish={(values) => void signIn(values)} requiredMark={false}>
                 <Form.Item label="账号" name="username" rules={[{ required: true, message: "请填写账号" }]}>
                   <Input autoComplete="username" />

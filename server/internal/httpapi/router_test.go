@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
 
@@ -12,16 +13,20 @@ import (
 
 func testHandler(t *testing.T) http.Handler {
 	t.Helper()
-	adminURL, err := config.DatabaseURL()
-	if err != nil {
-		t.Fatalf("读取数据库配置失败: %v", err)
-	}
-	db, cleanup, err := database.OpenIsolated(adminURL)
+	return testHandlerWithConfig(t, config.Config{Addr: ":8000", EncryptionKey: "test-key"})
+}
+
+func testHandlerWithConfig(t *testing.T, cfg config.Config) http.Handler {
+	t.Helper()
+	db, err := database.Open(filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {
 		t.Fatalf("打开测试库失败: %v", err)
 	}
+	if err := database.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		if err := cleanup(); err != nil {
+		if err := database.Close(db); err != nil {
 			t.Errorf("清理测试库失败: %v", err)
 		}
 	})
@@ -30,7 +35,17 @@ func testHandler(t *testing.T) http.Handler {
 		"public/assets/app.js": &fstest.MapFile{Data: []byte("console.log('app')")},
 		"admin/index.html":     &fstest.MapFile{Data: []byte("<html>admin</html>")},
 	}
-	return New(config.Config{Addr: ":8000", EncryptionKey: "test-key"}, db, webFS)
+	if cfg.Addr == "" {
+		cfg.Addr = ":8000"
+	}
+	if cfg.EncryptionKey == "" {
+		cfg.EncryptionKey = "test-key"
+	}
+	handler, err := New(cfg, db, webFS)
+	if err != nil {
+		t.Fatalf("初始化路由失败: %v", err)
+	}
+	return handler
 }
 
 func TestHealthz(t *testing.T) {

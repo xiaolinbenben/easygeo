@@ -2,69 +2,87 @@ package config
 
 import (
 	"errors"
-	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"fullstack-app-template/server/internal/alipay"
 )
 
 type Config struct {
-	Addr          string
-	DatabaseURL   string
-	EncryptionKey string
+	Addr             string
+	SQLitePath       string
+	EncryptionKey    string
+	AlipayAppID      string
+	AlipayPrivateKey string
+	AlipayPublicKey  string
+	AlipayGateway    string
+	PublicBaseURL    string
 }
 
 func Load(addr string) (Config, error) {
-	databaseURL, err := DatabaseURL()
+	sqlitePath, err := SQLitePath()
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{
-		Addr:          addr,
-		DatabaseURL:   databaseURL,
-		EncryptionKey: os.Getenv("ENCRYPTION_KEY"),
-	}, nil
+	cfg := Config{
+		Addr:             addr,
+		SQLitePath:       sqlitePath,
+		EncryptionKey:    os.Getenv("ENCRYPTION_KEY"),
+		AlipayAppID:      os.Getenv("ALIPAY_APP_ID"),
+		AlipayPrivateKey: os.Getenv("ALIPAY_PRIVATE_KEY"),
+		AlipayPublicKey:  os.Getenv("ALIPAY_PUBLIC_KEY"),
+		AlipayGateway:    os.Getenv("ALIPAY_GATEWAY"),
+		PublicBaseURL:    os.Getenv("APP_PUBLIC_URL"),
+	}
+	if err := normalizeAlipay(&cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }
 
-// DatabaseURL 用官方 PostgreSQL 变量拼连接串。
-// 主机名默认是 postgres。本机 make server-dev 和 make test 传入 127.0.0.1。
-func DatabaseURL() (string, error) {
-	user := strings.TrimSpace(os.Getenv("POSTGRES_USER"))
-	password := strings.TrimSpace(os.Getenv("POSTGRES_PASSWORD"))
-	name := strings.TrimSpace(os.Getenv("POSTGRES_DB"))
-	if user == "" || password == "" || name == "" {
-		return "", errors.New("缺少 POSTGRES_USER、POSTGRES_PASSWORD 或 POSTGRES_DB")
-	}
-	if !postgresToken(user) || !postgresToken(password) || !postgresToken(name) {
-		return "", errors.New("POSTGRES_USER、POSTGRES_PASSWORD 和 POSTGRES_DB 只允许字母、数字和连字符")
-	}
+func normalizeAlipay(cfg *Config) error {
+	cfg.AlipayAppID = strings.TrimSpace(cfg.AlipayAppID)
+	cfg.AlipayPrivateKey = strings.TrimSpace(cfg.AlipayPrivateKey)
+	cfg.AlipayPublicKey = strings.TrimSpace(cfg.AlipayPublicKey)
+	cfg.AlipayGateway = strings.TrimSpace(cfg.AlipayGateway)
+	cfg.PublicBaseURL = strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/")
 
-	host := strings.TrimSpace(os.Getenv("POSTGRES_HOST"))
-	if host == "" {
-		host = "postgres"
-	}
-	if host != "postgres" && host != "127.0.0.1" {
-		return "", errors.New("数据库主机名只允许 postgres 或 127.0.0.1")
-	}
-
-	return (&url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(user, password),
-		Host:     net.JoinHostPort(host, "5432"),
-		Path:     "/" + name,
-		RawQuery: "sslmode=disable",
-	}).String(), nil
-}
-
-func postgresToken(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' {
-			continue
+	filled := 0
+	for _, value := range []string{cfg.AlipayAppID, cfg.AlipayPrivateKey, cfg.AlipayPublicKey, cfg.PublicBaseURL} {
+		if value != "" {
+			filled++
 		}
-		return false
 	}
-	return true
+	if filled == 0 {
+		cfg.AlipayGateway = ""
+		return nil
+	}
+	if filled != 4 {
+		return errors.New("支付宝配置不完整，需要同时设置 ALIPAY_APP_ID、ALIPAY_PRIVATE_KEY、ALIPAY_PUBLIC_KEY 和 APP_PUBLIC_URL")
+	}
+	publicURL, err := url.Parse(cfg.PublicBaseURL)
+	if err != nil || (publicURL.Scheme != "http" && publicURL.Scheme != "https") || publicURL.Host == "" || publicURL.User != nil || (publicURL.Path != "" && publicURL.Path != "/") || publicURL.RawQuery != "" || publicURL.Fragment != "" {
+		return errors.New("APP_PUBLIC_URL 必须是不带路径的 http 或 https 地址")
+	}
+	if cfg.AlipayGateway == "" {
+		cfg.AlipayGateway = alipay.DefaultGateway
+	}
+	if _, err := alipay.New(cfg.AlipayAppID, cfg.AlipayPrivateKey, cfg.AlipayPublicKey, cfg.AlipayGateway); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SQLitePath 是数据库文件的绝对路径。容器里固定为 /data/app.db。
+func SQLitePath() (string, error) {
+	path := strings.TrimSpace(os.Getenv("SQLITE_PATH"))
+	if path == "" {
+		return "", errors.New("缺少 SQLITE_PATH")
+	}
+	if !filepath.IsAbs(path) || strings.Contains(path, "?") {
+		return "", errors.New("SQLITE_PATH 必须是绝对路径")
+	}
+	return path, nil
 }
